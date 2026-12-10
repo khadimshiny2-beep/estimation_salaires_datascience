@@ -1,0 +1,11 @@
+name: projet_datascience_salaire
+channels:
+  - conda-forge
+dependencies:
+  - python=3.10
+  - numpy
+  - pandas
+  - scipy
+  - plotly>=5.24
+  - streamlit
+  - pip
