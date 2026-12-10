@@ -1,3 +1,7 @@
 RESOLUTION_PAS_A_PAS.md
 __pycache__/
 resolution_q456.py
+.venv
+venv
+.env
+env
