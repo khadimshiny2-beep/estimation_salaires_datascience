@@ -27,7 +27,7 @@ L'application est pensée comme une démonstration du cours d'optimisation : mod
 
 ```bash
 # 1. Cloner le dépôt
-git clone <URL_DU_DEPOT>
+git clone https://github.com/khadimshiny2-beep/estimation_salaires_datascience
 cd estimation_salaires_datascience
 
 # 2. Créer et activer l'environnement
@@ -43,7 +43,7 @@ L'application s'ouvre dans votre navigateur sur `http://localhost:8501`.
 ### Avec pip
 
 ```bash
-git clone <URL_DU_DEPOT>
+git clone https://github.com/khadimshiny2-beep/estimation_salaires_datascience
 cd estimation_salaires_datascience
 python -m venv .venv
 source .venv/bin/activate        # Linux / macOS
@@ -56,6 +56,7 @@ streamlit run app_salaire.py
 ## Utilisation
 
 Dans la barre latérale de l'application :
+
 - choisissez les données (CSV fictif ou synthétique),
 - réglez la proportion du jeu de test,
 - configurez la descente de gradient (alpha manuel ou automatique, nombre d'itérations),
@@ -66,7 +67,7 @@ Puis naviguez entre les onglets : Données, Modèle & coût, Descente de gradien
 ## Structure du dépôt
 
 | Fichier | Rôle |
-|---------|------|
+| --------- | ------ |
 | `app_salaire.py` | Application Streamlit (interface multi-onglets, graphiques Plotly) |
 | `main.py` | Version script (exécution en console, même logique de calcul) |
 | `donnees_diplomes.csv` | Jeu de données fictif (200 diplômés, 5 features + salaire) |
