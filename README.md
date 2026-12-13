@@ -2,6 +2,18 @@
 
 Application **Streamlit** autonome qui estime le salaire mensuel des diplômés en Data Science à partir de leurs caractéristiques (années d'études, stages, expérience, certifications, score technique), avec résolution de l'optimisation par **descente de gradient**, **équation normale**, **Ridge (L2)** et **Lasso (L1)**.
 
+## 📄 Poster scientifique
+
+Un poster synthétique résume le raisonnement d'optimisation, les formules clés et les critères de choix des méthodes :
+
+![Poster scientifique — Estimation du salaire des diplômés en Data Science](poster_raisonnement_salaires.jpg)
+
+Le poster détaille :
+- Le problème et les features d'entrée
+- Les formules clés (MSE, gradient, équation normale, Ridge, Lasso)
+- L'arbre de décision pour choisir la bonne méthode
+- La lecture des métriques et les limites du modèle
+
 ## Ce que fait le projet
 
 - Charge un jeu de données fictif (`donnees_diplomes.csv`, 200 diplômés) ou génère des données synthétiques.
