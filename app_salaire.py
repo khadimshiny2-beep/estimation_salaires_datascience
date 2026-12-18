@@ -16,6 +16,12 @@ ou générées synthétiquement si le fichier est absent.
 from __future__ import annotations
 
 from pathlib import Path
+import json
+
+try:
+    import PyPDF2  # optionnel, pour lire les CV au format PDF
+except Exception:
+    PyPDF2 = None
 
 import numpy as np
 import pandas as pd
@@ -23,6 +29,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from scipy import linalg as sla
+import faiss
+import requests
 
 BASE = Path(__file__).resolve().parent
 CSV_PATH = BASE / "donnees_diplomes.csv"
@@ -216,6 +224,169 @@ def metriques(y_true: np.ndarray, y_pred: np.ndarray) -> dict:
     return {"MSE": mse, "RMSE": rmse, "R2": r2}
 
 
+# ------------------------------------------------------------------ FAISS (Meta AI)
+def construire_index_faiss(X: np.ndarray) -> tuple:
+    """Construit un index FAISS L2 sur les features normalisées (min-max)."""
+    X_min = X.min(axis=0)
+    X_max = X.max(axis=0)
+    X_norm = (X - X_min) / (X_max - X_min + 1e-9)
+    index = faiss.IndexFlatL2(X_norm.shape[1])
+    index.add(X_norm.astype("float32"))
+    return index, X_norm, X_min, X_max
+
+
+def rechercher_voisins(index: faiss.IndexFlatL2, X_min: np.ndarray, X_max: np.ndarray,
+                       x_query: np.ndarray, k: int = 5) -> tuple:
+    """Retourne (distances, indices) des k profils les plus proches."""
+    x_query_norm = (x_query - X_min) / (X_max - X_min + 1e-9)
+    D, I = index.search(x_query_norm.astype("float32"), k)
+    return D, I
+
+
+def expliquer_avec_llama(features: dict, salaire_predit: float) -> str:
+    """Demande à Llama 3.1 (via Ollama) d'expliquer la prédiction en français."""
+    prompt = f"""
+Tu es un conseiller RH. Explique simplement et honnêtement pourquoi ce profil
+donne ce salaire estimé. Ne invente pas de chiffres. Réponds en français, en 3-4 phrases.
+
+Profil : {features}
+Salaire estimé par régression linéaire : {salaire_predit:,.0f} €
+
+Contraintes :
+- Ne confirme pas que c'est le "vrai" salaire, c'est une estimation.
+- Ne mentionne pas de chiffres exacts que je ne t'ai pas donnés.
+- Reste factuel.
+    """
+    ok, msg = verifier_ollama()
+    if not ok:
+        return msg
+
+    try:
+        r = requests.post(
+            "http://localhost:11434/api/generate",
+            json={"model": "llama3.1:8b", "prompt": prompt, "stream": False},
+            timeout=30,
+        )
+        r.raise_for_status()
+        return r.json()["response"].strip()
+    except Exception as e:
+        return f"Erreur Ollama : {e}"
+
+
+def verifier_ollama() -> tuple[bool, str]:
+    """Vérifie qu'Ollama est joignable et que le modèle llama3.1:8b est disponible."""
+    try:
+        r = requests.get("http://localhost:11434/api/tags", timeout=5)
+        r.raise_for_status()
+        tags = r.json().get("models", [])
+        noms = [m.get("name", "") for m in tags]
+        if any("llama3.1:8b" in n for n in noms):
+            return True, "Ollama et llama3.1:8b disponibles."
+        return False, (
+            "Modèle llama3.1:8b non trouvé. Modèles disponibles : "
+            f"{noms}. Faites `ollama pull llama3.1:8b`."
+        )
+    except Exception as e:
+        return False, f"Ollama non joignable sur localhost:11434 ({e}). Lancez `ollama serve`."
+
+
+# ------------------------------------------------------------------ CV FICTIFS ET LLAMA
+def generer_cvs_fictifs(n: int = 200, seed: int = 42) -> list[dict]:
+    """Génère n CV fictifs avec features synthétiques et texte par template."""
+    rng = np.random.RandomState(seed)
+    prenoms = ["Alice", "Bob", "Clara", "David", "Eva", "Felix", "Gemma", "Hugo",
+               "Iris", "Jules", "Karla", "Leo", "Mina", "Noah", "Olivia", "Pablo",
+               "Quentin", "Rosa", "Sam", "Tina", "Victor", "Wanda", "Xavier", "Yael", "Zoe"]
+    noms = ["Martin", "Durand", "Dubois", "Petit", "Laurent", "Moreaux", "Rousseau",
+            "Simon", "Bernard", "Thomas", "Petit", "Robert", "Richard", "Durand",
+            "Moreau", "Laurent", "Leroy", "Roux", "David", "Bertrand", "Morel",
+            "Fournier", "Girard", "Bonnet"]
+    postes = ["Data Scientist", "Data Analyst", "ML Engineer", "Data Engineer",
+              "BI Analyst", "Research Scientist", "NLP Engineer"]
+
+    cvs = []
+    for i in range(n):
+        nom = f"{prenoms[i % len(prenoms)]} {noms[i % len(noms)]}"
+        annees_etudes = float(rng.uniform(3, 7, 1)[0].round(1))
+        nombre_stages = int(rng.randint(0, 6))
+        duree_experience = float(rng.uniform(0, 8, 1)[0].round(1))
+        nb_certifications = int(rng.randint(0, 6))
+        score_technique = float(rng.uniform(55, 95, 1)[0].round(1))
+
+        salaire = (1500 + 220 * annees_etudes + 180 * nombre_stages +
+                   120 * duree_experience + 60 * nb_certifications +
+                   18 * score_technique + rng.normal(0, 150))
+        salaire = max(1800, round(salaire, 2))
+
+        poste = postes[i % len(postes)]
+        texte = (
+            f"{poste}, {int(annees_etudes)} années d'études, {nombre_stages} stages, "
+            f"{duree_experience} ans d'expérience, {nb_certifications} certifications, "
+            f"score technique {score_technique}/100."
+        )
+
+        cvs.append({
+            "nom": nom,
+            "texte": texte,
+            "annees_etudes": annees_etudes,
+            "nombre_stages": nombre_stages,
+            "duree_experience": duree_experience,
+            "nb_certifications": nb_certifications,
+            "score_technique": score_technique,
+            "salaire_mensuel": salaire,
+        })
+    return cvs
+
+
+CVS_FICTIFS = generer_cvs_fictifs(n=200)
+
+
+def extraire_features_cv_avec_llama(cv_texte: str) -> dict:
+    """Demande à Llama 3.1 d'extraire 5 features numériques d'un CV. Retourne un dict."""
+    prompt = f"""
+Tu es un extracteur de données RH. À partir du texte de CV suivant, extrais UNIQUEMENT ces 5 informations et réponds au format JSON brut (sans markdown, sans texte autour) :
+
+{{
+  "annees_etudes": nombre (float, ex: 5.0),
+  "nombre_stages": nombre (int, ex: 3),
+  "duree_experience": nombre (float, ex: 4.0),
+  "nb_certifications": nombre (int, ex: 2),
+  "score_technique": nombre (float, 0-100, ex: 85.0)
+}}
+
+Si une information est manquante, mets null.
+
+CV :
+{cv_texte}
+    """
+    try:
+        r = requests.post(
+            "http://localhost:11434/api/generate",
+            json={"model": "llama3.1:8b", "prompt": prompt, "stream": False},
+            timeout=60,
+        )
+        r.raise_for_status()
+        reponse = r.json()["response"].strip()
+    except Exception as e:
+        return {"erreur": f"Erreur Ollama : {e}"}
+
+    # Tentative d'extraction JSON robuste
+    try:
+        debut = reponse.find("{")
+        fin = reponse.rfind("}") + 1
+        if debut != -1 and fin != -1:
+            json_str = reponse[debut:fin]
+        else:
+            json_str = reponse
+        data = json.loads(json_str)
+        for k in ["annees_etudes", "nombre_stages", "duree_experience", "nb_certifications", "score_technique"]:
+            if k not in data:
+                data[k] = None
+        return data
+    except Exception as e:
+        return {"erreur": f"Impossible de parser la réponse de Llama : {e}\nRéponse brute : {reponse[:300]}"}
+
+
 # ------------------------------------------------------------------ MAIN
 def main() -> None:
     # -------------------------------- BARRE LATÉRALE
@@ -333,9 +504,10 @@ def main() -> None:
     )
 
     # -------------------------------- TABS
-    T1, T2, T3, T4, T5, T6, T7 = st.tabs([
+    T1, T2, T3, T4, T5, T6, T7, T8, T9 = st.tabs([
         "🏠 Données", "📐 Modèle & coût", "⬇️ Descente de gradient",
-        "🧮 Équation normale", "🛡️ Régularisation", "📊 Évaluation", "📚 Méthodes"
+        "🧮 Équation normale", "🛡️ Régularisation", "📊 Évaluation", "📚 Méthodes",
+        "🔍 Profils similaires (FAISS)", "📄 CV & Profils (Llama + FAISS)"
     ])
 
     # ================================= T1 DONNÉES
@@ -802,6 +974,202 @@ def main() -> None:
             "resultats_modeles.csv", "text/csv",
         )
 
+    # ================================= T8 PROFILS SIMILAIRES (FAISS)
+    with T8:
+        st.subheader("🔍 Trouver des profils similaires (FAISS — Meta AI)")
+        st.markdown(
+            "Saisissez un profil ci-dessous. L'index FAISS retrouve les profils les plus proches "
+            "dans la base de données et affiche leurs salaires réels. "
+            "C'est une référence terrain pour vérifier la prédiction du modèle linéaire."
+        )
+
+        # État persistant entre les clics (Streamlit rerun à chaque interaction)
+        if "faiss_pred_ne" not in st.session_state:
+            st.session_state.faiss_pred_ne = None
+        if "faiss_feats" not in st.session_state:
+            st.session_state.faiss_feats = None
+
+        X_all = df[feature_cols].to_numpy(dtype=float)
+        index, _, X_min, X_max = construire_index_faiss(X_all)
+
+        st.markdown("### Votre profil")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            annees_etudes = st.number_input("Années d'études", 3.0, 7.0, 5.0, 0.1)
+            nombre_stages = st.number_input("Nombre de stages", 0, 10, 2, 1)
+        with c2:
+            duree_experience = st.number_input("Durée expérience (années)", 0.0, 10.0, 3.0, 0.1)
+            nb_certifications = st.number_input("Nombre de certifications", 0, 10, 1, 1)
+        with c3:
+            score_technique = st.number_input("Score technique", 0.0, 100.0, 75.0, 0.1)
+
+        k = st.slider("Nombre de profils similaires à afficher", 1, 10, 5)
+
+        if st.button("Chercher des profils similaires", key="btn_faiss"):
+            x_query = np.array([[annees_etudes, nombre_stages, duree_experience,
+                                 nb_certifications, score_technique]], dtype=float)
+
+            # Prédiction modèle linéaire (équation normale déjà calculée dans main)
+            x_query_b = ajouter_intercepteur(x_query)
+            pred_ne = float((x_query_b @ beta_ne).item())
+
+            D, I = rechercher_voisins(index, X_min, X_max, x_query, k=k)
+            voisins = df.iloc[I[0]].copy()
+            voisins["distance"] = D[0]
+
+            m1, m2 = st.columns(2)
+            m1.metric("Prédiction régression linéaire", f"{pred_ne:,.0f} €".replace(",", " "))
+            m2.metric("Salaire médian des voisins", f"{voisins['salaire_mensuel'].median():,.0f} €".replace(",", " "))
+
+            st.dataframe(
+                voisins[feature_cols + ["salaire_mensuel", "distance"]],
+                hide_index=True, width="stretch"
+            )
+            interpretation(
+                "Comment lire ce tableau",
+                "Les profils listés sont les plus proches du vôtre selon les 5 caractéristiques "
+                "(distance L2 après normalisation min-max). Leurs salaires réels donnent une fourchette "
+                "de référence. Si la prédiction de la régression s'en écarte beaucoup, le profil est "
+                "peut-être atypique ou le modèle linéaire atteint ses limites."
+            )
+
+            # Mémoriser pour le bouton Llama (persiste entre les reruns Streamlit)
+            st.session_state.faiss_pred_ne = pred_ne
+            st.session_state.faiss_feats = {
+                "années_études": annees_etudes,
+                "stages": nombre_stages,
+                "expérience": duree_experience,
+                "certifications": nb_certifications,
+                "score_technique": score_technique,
+            }
+
+        st.divider()
+        if st.button("Expliquer avec Llama 3.1", key="btn_llama_expliquer"):
+            if st.session_state.faiss_pred_ne is None:
+                st.warning("Veuillez d'abord chercher des profils similaires.")
+            else:
+                with st.spinner("Llama 3.1 réfléchit..."):
+                    explication = expliquer_avec_llama(
+                        st.session_state.faiss_feats,
+                        st.session_state.faiss_pred_ne,
+                    )
+                st.info(explication)
+
+    # ================================= T9 CV & PROFILS (LLAMA + FAISS)
+    with T9:
+        st.subheader("📄 CV & Profils Data Science (Llama 3.1 + FAISS)")
+        st.markdown(
+            "Cet onglet combine **Llama 3.1** (compréhension de texte) et **FAISS** "
+            "(recherche de similarité vectorielle) pour travailler sur des CV de data scientists."
+        )
+
+        # --- Classement des profils existants ---
+        st.markdown("### 🏆 Classement des profils existants (par salaire)")
+        tris = sorted(CVS_FICTIFS, key=lambda c: c["salaire_mensuel"], reverse=True)
+        df_cvs = pd.DataFrame(tris)
+        st.dataframe(
+            df_cvs[["nom", "annees_etudes", "nombre_stages", "duree_experience",
+                    "nb_certifications", "score_technique", "salaire_mensuel"]],
+            hide_index=True, width="stretch"
+        )
+        st.caption("Profils fictifs classés du plus rémunéré au moins rémunéré.")
+
+        st.divider()
+
+        # --- Analyse d'un CV saisi ou importé ---
+        st.markdown("### 🔍 Analyser un CV et trouver des profils similaires")
+
+        # Import de fichier CV
+        fichier_cv = st.file_uploader(
+            "Ou importez un fichier CV (.txt, .pdf)",
+            type=["txt", "pdf"],
+            key="uploader_cv",
+        )
+        texte_fichier = ""
+        if fichier_cv is not None:
+            if fichier_cv.name.lower().endswith(".pdf"):
+                if PyPDF2 is None:
+                    st.error(
+                        "PyPDF2 n'est pas installé. Faites `pip install PyPDF2` "
+                        "pour lire les fichiers PDF."
+                    )
+                else:
+                    try:
+                        reader = PyPDF2.PdfReader(fichier_cv)
+                        texte_fichier = "\n".join(
+                            (page.extract_text() or "") for page in reader.pages
+                        )
+                    except Exception as e:
+                        st.error(f"Erreur lors de la lecture du PDF : {e}")
+            else:
+                try:
+                    texte_fichier = fichier_cv.read().decode("utf-8")
+                except Exception as e:
+                    st.error(f"Erreur lors de la lecture du fichier : {e}")
+
+        cv_texte = st.text_area(
+            "Collez le texte d'un CV (ou décrivez le profil)",
+            height=200,
+            value=texte_fichier,
+            placeholder="Ex: Ingénieur diplômé avec 5 ans d'études, 3 stages, 4 ans d'expérience, 2 certifications AWS et Python, score technique 85/100...",
+        )
+
+        col_cv1, col_cv2 = st.columns(2)
+        with col_cv1:
+            k_cv = st.slider("Nombre de profils similaires", 1, 10, 3, key="k_cv")
+        with col_cv2:
+            bouton_cv = st.button("Analyser le CV", key="btn_analyser_cv")
+
+        if bouton_cv:
+            if not cv_texte.strip():
+                st.warning("Veuillez saisir un texte de CV.")
+            else:
+                ok, msg = verifier_ollama()
+                if not ok:
+                    st.error(msg)
+                else:
+                    with st.spinner("Llama 3.1 analyse le CV..."):
+                        features = extraire_features_cv_avec_llama(cv_texte)
+                    if "erreur" in features:
+                        st.error(features["erreur"])
+                    else:
+                        st.success("Features extraites par Llama 3.1 :")
+                        st.json(features)
+
+                        # Matrice des CV fictifs pour FAISS
+                        X_cvs = np.array([
+                            [c["annees_etudes"], c["nombre_stages"], c["duree_experience"],
+                             c["nb_certifications"], c["score_technique"]]
+                            for c in CVS_FICTIFS
+                        ], dtype=float)
+
+                        index_cvs, _, X_min_cvs, X_max_cvs = construire_index_faiss(X_cvs)
+
+                        x_query = np.array([[
+                            features["annees_etudes"],
+                            features["nombre_stages"],
+                            features["duree_experience"],
+                            features["nb_certifications"],
+                            features["score_technique"],
+                        ]], dtype=float)
+
+                        D, I = rechercher_voisins(index_cvs, X_min_cvs, X_max_cvs, x_query, k=k_cv)
+                        similaires = [CVS_FICTIFS[i] for i in I[0]]
+
+                        st.markdown("### Profils les plus similaires dans la base fictive")
+                        df_sim = pd.DataFrame(similaires)
+                        df_sim["distance"] = D[0]
+                        st.dataframe(
+                            df_sim[["nom", "annees_etudes", "nombre_stages", "duree_experience",
+                                    "nb_certifications", "score_technique", "salaire_mensuel", "distance"]],
+                            hide_index=True, width="stretch"
+                        )
+                        interpretation(
+                            "Lecture des résultats",
+                            "Llama 3.1 a extrait les 5 caractéristiques numériques du CV saisi. "
+                            "FAISS a ensuite trouvé les profils fictifs les plus proches dans l'espace "
+                            "des features. Le salaire affiché est le salaire de référence du profil similaire."
+                        )
 
 if __name__ == "__main__":
     main()

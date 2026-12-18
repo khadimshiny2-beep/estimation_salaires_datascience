@@ -25,6 +25,8 @@ Le poster détaille :
   - Lasso (régularisation L1, descente proximale ISTA, sélection de variables)
 - Affiche les métriques d'évaluation : MSE, RMSE, $R^2$ sur train et test.
 - Visualise avec Plotly : évolution du coût pendant la descente, comparaison des coefficients, salaire réel vs prédit.
+- Onglet **« 🔍 Profils similaires (FAISS) »** : recherche les profils les plus proches via l'index FAISS de Meta AI et affiche leurs salaires réels de référence.
+- Bouton **« Expliquer avec Llama 3.1 »** : génère une explication textuelle en français de la prédiction (nécessite Ollama + `llama3.1:8b`).
 
 L'application est pensée comme une démonstration du cours d'optimisation : modélisation, fonction de coût MSE, gradient, convergence, régularisation et limites (causalité vs corrélation, surapprentissage, jeu de données réduit).
 
@@ -32,6 +34,7 @@ L'application est pensée comme une démonstration du cours d'optimisation : mod
 
 - Python 3.10+
 - [conda](https://docs.conda.io/) (recommandé) ou `pip`
+- [Ollama](https://ollama.com/) (uniquement pour la fonctionnalité d'explication Llama 3.1 : `ollama pull llama3.1:8b`)
 
 ## Installation
 
@@ -65,6 +68,51 @@ pip install -r requirements.txt
 streamlit run app_salaire.py
 ```
 
+### 🧠 Fonctionnalité IA supplémentaire (FAISS + Llama 3.1)
+
+Deux fonctionnalités ont été ajoutées via des outils Meta :
+
+- **FAISS** (recherche de similarité vectorielle, Facebook AI Similarity Search) : dans l'onglet **« 🔍 Profils similaires (FAISS) »**, l'application retrouve les profils les plus proches dans la base de données et affiche leurs salaires réels comme référence terrain à côté de la prédiction de la régression linéaire.
+- **Llama 3.1** (grand modèle de langage de Meta, via Ollama) : un bouton **« Expliquer avec Llama 3.1 »** génère une explication textuelle en français de la prédiction de salaire (nécessite Ollama et le modèle `llama3.1:8b`).
+
+Pour les activer :
+
+**Méthode A — Ollama en arrière-plan (recommandé, un seul terminal) :**
+```bash
+# 1. Installez Ollama
+curl -fsSL https://ollama.com/install.sh | sh
+
+# 2. Démarrez le service en arrière-plan
+sudo systemctl enable --now ollama
+
+# 3. Téléchargez le modèle (~4,7 Go, à faire une seule fois)
+ollama pull llama3.1:8b
+
+# 4. Lancez Streamlit dans ce même terminal
+conda activate projet_datascience_salaire
+streamlit run app_salaire.py
+```
+
+**Méthode B — `ollama serve` en avant-plan (deux terminaux) :**
+```bash
+# Terminal 1 : lancez le serveur Ollama (bloquant, laissez-le tourner)
+ollama serve
+
+# Terminal 2 : téléchargez le modèle et lancez l'application
+conda activate projet_datascience_salaire
+ollama pull llama3.1:8b
+streamlit run app_salaire.py
+```
+
+⚠️ `ollama serve` occupe le terminal : ne lancez pas `ollama pull` ni `streamlit run` dans le même terminal, sinon ils ne s'exécuteront jamais.
+
+Vérifiez que le modèle est bien présent :
+```bash
+ollama list
+```
+
+Les dépendances Python `faiss-cpu` et `requests` sont déjà listées dans `requirements.txt`.
+
 ## Utilisation
 
 Dans la barre latérale de l'application :
@@ -83,7 +131,7 @@ Puis naviguez entre les onglets : Données, Modèle & coût, Descente de gradien
 | `app_salaire.py` | Application Streamlit (interface multi-onglets, graphiques Plotly) |
 | `main.py` | Version script (exécution en console, même logique de calcul) |
 | `donnees_diplomes.csv` | Jeu de données fictif (200 diplômés, 5 features + salaire) |
-| `requirements.txt` | Dépendances pip (`numpy`, `pandas`, `scipy`, `plotly`, `streamlit`) |
+| `requirements.txt` | Dépendances pip (`numpy`, `pandas`, `scipy`, `plotly>=5.24`, `streamlit`, `faiss-cpu`, `requests`) |
 | `environment.yml` | Environnement conda `projet_datascience_salaire` |
 | `RESOLUTION_PAS_A_PAS.md` | Détail de la résolution (questions 4 à 6 du projet) |
 
